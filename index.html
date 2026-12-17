@@ -256,7 +256,7 @@
     .totals { gap: 12px 28px; }
     .totals dd { font-size: 2rem; }
     /* Each session: date and numbers on one line, notes and actions below */
-    tr { display: grid; grid-template-columns: minmax(0, 1fr) 48px 56px 76px; }
+    tr { display: grid; grid-template-columns: minmax(0, 1fr) 44px 48px 56px 76px; }
     tbody tr { border-top: 1px solid #2a4550; padding: 8px 0 4px; }
     th, td, th:first-child, td:first-child { padding: 0; border: 0; width: auto; }
     th { padding-bottom: 6px; }
@@ -297,6 +297,7 @@
     <div class="details">
       <label class="field"><span>Game</span><select id="logGame"></select></label>
       <label class="field"><span>Date</span><input id="logDate" type="date"></label>
+      <label class="field"><span>Hours played (optional)</span><input id="logHours" type="number" inputmode="decimal" min="0" max="24" step="any" placeholder="1.5" autocomplete="off"></label>
       <label class="field"><span>Notes (optional)</span><input id="logNotes" type="text" maxlength="300" autocomplete="off"></label>
     </div>
     <div class="submit">
@@ -339,7 +340,7 @@
   const dialog = $("dialog");
 
   // ---------- Saved data ----------
-  // { games: [{ id, name, sessions: [{ id, kills, deaths, date, notes, created }] }] }
+  // { games: [{ id, name, sessions: [{ id, kills, deaths, hours?, date, notes, created }] }] }
 
   let state = { games: [] };
 
@@ -397,6 +398,14 @@
     return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(withYear && { year: "numeric" }) });
   }
 
+  // Hours are optional: older sessions, and ones logged without them, count as 0.
+  const hoursOf = (sessions) => sessions.reduce((sum, s) => sum + (s.hours ?? 0), 0);
+  const hasHours = (sessions) => sessions.some((s) => s.hours != null);
+  const showHours = (n) => (Math.round(n * 100) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const hoursText = (n) => `${showHours(n)} ${Math.round(n * 100) === 100 ? "hour" : "hours"}`;
+  const readHours = (input) => (input.validity.badInput ? "?" : input.value.trim());
+  const toHours = (value) => (value === "" ? undefined : Math.round(+value * 100) / 100);
+
   const oldestFirst = (a, b) => a.date.localeCompare(b.date) || a.created - b.created;
   const findGame = (id) => state.games.find((g) => g.id === id);
 
@@ -404,7 +413,7 @@
     const kills = game.sessions.reduce((sum, s) => sum + s.kills, 0);
     const deaths = game.sessions.reduce((sum, s) => sum + s.deaths, 0);
     const best = game.sessions.reduce((top, s) => Math.max(top, ratio(s.kills, s.deaths)), 0);
-    return { kills, deaths, count: game.sessions.length, kd: kd(kills, deaths), best: best.toFixed(2) };
+    return { kills, deaths, count: game.sessions.length, kd: kd(kills, deaths), best: best.toFixed(2), hours: hoursOf(game.sessions), timed: hasHours(game.sessions) };
   }
 
   function barHtml(kills, deaths, className = "") {
@@ -413,11 +422,12 @@
   }
 
   // Returns an error message, or "" when the session is fine.
-  function checkSession({ kills, deaths, date }) {
+  function checkSession({ kills, deaths, date, hours = "" }) {
     const valid = (v) => /^\d{1,5}$/.test(v);
     if (kills === "" && deaths === "") return "Enter your kills and deaths.";
     if (!valid(kills)) return "Enter kills as a whole number, 0 or more.";
     if (!valid(deaths)) return "Enter deaths as a whole number, 0 or more.";
+    if (hours !== "" && !(/^(\d{1,2}(\.\d{0,2})?|\.\d{1,2})$/.test(hours) && +hours <= 24)) return "Enter hours played as a number from 0 to 24, like 1.5.";
     if (!date) return "Pick a date.";
     if (date > today()) return "Pick today or an earlier date.";
     return "";
@@ -507,7 +517,8 @@
   function renderGames() {
     view.innerHTML = `
       ${promoHtml()}
-      <div class="section-head"><h2 tabindex="-1">Your games</h2></div>
+      <div class="section-head"><h2 tabindex="-1">Your games</h2>${state.games.some((g) => hasHours(g.sessions))
+        ? `<span class="muted">${hoursText(state.games.reduce((sum, g) => sum + hoursOf(g.sessions), 0))} played in total</span>` : ""}</div>
       <div class="games">${state.games.map((g) => {
         const s = statsFor(g);
         return `
@@ -543,6 +554,7 @@
           <div><dt>Overall K/D</dt><dd class="score">${s.kd}</dd></div>
           <div><dt>Best session</dt><dd class="score">${s.best}</dd></div>
           <div><dt>Sessions</dt><dd class="score">${s.count.toLocaleString()}</dd></div>
+          <div><dt>Hours played</dt><dd class="score">${s.timed ? showHours(s.hours) : "–"}</dd></div>
         </dl>
         ${barHtml(s.kills, s.deaths, "totals-bar")}
         <p class="facts"><span>${plural(s.kills, "kill")}</span><span>${plural(s.deaths, "death")}</span></p>
@@ -555,10 +567,11 @@
         <section class="block">
           <h3>Sessions</h3>
           <table>
-            <thead><tr><th scope="col">Date</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col">K/D</th><th scope="col" aria-label="Actions"></th></tr></thead>
+            <thead><tr><th scope="col">Date</th><th scope="col">Hours</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col">K/D</th><th scope="col" aria-label="Actions"></th></tr></thead>
             <tbody>${[...sessions].reverse().map((x) => `
               <tr>
                 <td><span>${showDate(x.date)}</span>${x.notes ? `<div class="note">${esc(x.notes)}</div>` : ""}</td>
+                <td>${x.hours != null ? showHours(x.hours) : "–"}</td>
                 <td>${x.kills}</td>
                 <td>${x.deaths}</td>
                 <td><span class="score">${kd(x.kills, x.deaths)}</span></td>
@@ -644,7 +657,7 @@
       cursor.firstElementChild.setAttribute("x2", x(i));
       cursor.lastElementChild.setAttribute("cx", x(i));
       cursor.lastElementChild.setAttribute("cy", y(values[i]));
-      tip.innerHTML = `<b>${kd(s.kills, s.deaths)}</b>${plural(s.kills, "kill")}, ${plural(s.deaths, "death")}<br><span class="muted">${showDate(s.date)}</span>`;
+      tip.innerHTML = `<b>${kd(s.kills, s.deaths)}</b>${plural(s.kills, "kill")}, ${plural(s.deaths, "death")}${s.hours != null ? `, ${hoursText(s.hours)}` : ""}<br><span class="muted">${showDate(s.date)}</span>`;
       tip.hidden = false;
       const at = r.left - box.getBoundingClientRect().left + (x(i) / W) * r.width;
       const left = at + 14 + tip.offsetWidth > box.clientWidth ? at - 14 - tip.offsetWidth : at + 14;
@@ -697,19 +710,20 @@
 
   $("logForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    const entry = { kills: $("logKills").value.trim(), deaths: $("logDeaths").value.trim(), date: $("logDate").value };
+    const entry = { kills: $("logKills").value.trim(), deaths: $("logDeaths").value.trim(), date: $("logDate").value, hours: readHours($("logHours")) };
     const error = checkSession(entry);
     $("logError").textContent = error;
     if (error) {
-      (/kills/.test(error) ? $("logKills") : /deaths/.test(error) ? $("logDeaths") : $("logDate")).focus();
+      (/kills/.test(error) ? $("logKills") : /deaths/.test(error) ? $("logDeaths") : /hours/.test(error) ? $("logHours") : $("logDate")).focus();
       return;
     }
     const game = findGame($("logGame").value);
-    const session = { id: newId(), kills: +entry.kills, deaths: +entry.deaths, date: entry.date, notes: $("logNotes").value.trim(), created: Date.now() };
+    const session = { id: newId(), kills: +entry.kills, deaths: +entry.deaths, hours: toHours(entry.hours), date: entry.date, notes: $("logNotes").value.trim(), created: Date.now() };
+    if (session.hours === undefined) delete session.hours;
     game.sessions.push(session);
     save();
 
-    $("logKills").value = $("logDeaths").value = $("logNotes").value = "";
+    $("logKills").value = $("logDeaths").value = $("logHours").value = $("logNotes").value = "";
     dateChanged = false;
     resetDate();
     updateResult();
@@ -801,13 +815,15 @@
           <label class="field"><span>Deaths</span><input type="number" inputmode="numeric" min="0" step="1" name="deaths" value="${s.deaths}"></label>
         </div>
         <label class="field"><span>Date</span><input type="date" name="date" max="${today()}" value="${esc(s.date)}"></label>
+        <label class="field"><span>Hours played (optional)</span><input type="number" inputmode="decimal" min="0" max="24" step="any" name="hours" value="${s.hours ?? ""}"></label>
         <label class="field"><span>Notes (optional)</span><input type="text" name="notes" maxlength="300" autocomplete="off" value="${esc(s.notes)}"></label>`,
       action: "Save changes",
       onSubmit: (f) => {
-        const entry = { kills: f.kills.value.trim(), deaths: f.deaths.value.trim(), date: f.date.value };
+        const entry = { kills: f.kills.value.trim(), deaths: f.deaths.value.trim(), date: f.date.value, hours: readHours(f.hours) };
         const error = checkSession(entry);
         if (error) return error;
-        Object.assign(s, { kills: +entry.kills, deaths: +entry.deaths, date: entry.date, notes: f.notes.value.trim() });
+        Object.assign(s, { kills: +entry.kills, deaths: +entry.deaths, hours: toHours(entry.hours), date: entry.date, notes: f.notes.value.trim() });
+        if (s.hours === undefined) delete s.hours;
         save();
         render();
         toast("Changes saved");
@@ -818,7 +834,7 @@
   function deleteSession(game, s) {
     openDialog({
       title: "Delete this session?",
-      body: `<p>${showDate(s.date)}: ${plural(s.kills, "kill")}, ${plural(s.deaths, "death")}. You can't undo this.</p>`,
+      body: `<p>${showDate(s.date)}: ${plural(s.kills, "kill")}, ${plural(s.deaths, "death")}${s.hours != null ? `, ${hoursText(s.hours)}` : ""}. You can't undo this.</p>`,
       action: "Delete session", danger: true,
       onSubmit: () => {
         game.sessions = game.sessions.filter((x) => x.id !== s.id);
@@ -868,7 +884,12 @@
     const games = [...byGame.values()].filter((g) => g.kills > 0).sort((a, b) => b.kills - a.kills);
     games.forEach((g, i) => { g.color = GAME_COLORS[i] ?? OTHER_COLOR; });
     const topMonth = months.indexOf(Math.max(...months));
-    return { year, sessions, kills, deaths, months, topMonth, games, best };
+    // Hours played in each game this year, most first.
+    const hoursByGame = new Map();
+    for (const s of sessions) if (s.hours) hoursByGame.set(s.gameId, { name: s.game, hours: (hoursByGame.get(s.gameId)?.hours ?? 0) + s.hours });
+    const timeGames = [...hoursByGame.values()].sort((a, b) => b.hours - a.hours);
+    const hours = hoursOf(sessions);
+    return { year, sessions, kills, deaths, months, topMonth, games, best, hours, timeGames };
   }
 
   const monthName = (i, style = "long") => new Date(2026, i, 1).toLocaleDateString("en-GB", { month: style });
@@ -1125,6 +1146,39 @@
       },
     });
 
+    if (st.hours > 0) {
+      const total = showHours(st.hours);
+      const places = (total.split(/[.,]/)[1] ?? "").length;
+      const shown = st.timeGames.slice(0, 5);
+      const rest = st.timeGames.slice(5);
+      const rows = shown.map((g) => [g.name, g.hours]);
+      if (rest.length) rows.push([plural(rest.length, "other game"), rest.reduce((n, g) => n + g.hours, 0)]);
+      const most = Math.max(...rows.map(([, h]) => h));
+      const days = st.hours / 24;
+      slides.push({
+        name: "hours", bg: "#8b5cf6", ink: "#fff", time: 7000,
+        say: `You played for ${hoursText(st.hours)} in ${st.year}: ${st.timeGames.map((g) => `${g.name} ${hoursText(g.hours)}`).join(", ")}.`,
+        html: `
+          ${ringsSvg("#9a6ff8", "#9a6ff8")}
+          <div class="col"><div class="inner">
+            ${fitLine("You played for", 16, 0.3)}
+            <span class="fit${st.hours >= 1000 ? " comma" : ""}" data-max="46" data-fit="${total.replace(/\d/g, "0")}" style="--d:.45s" data-count>${total}</span>
+            ${fitLine(Math.round(st.hours * 100) === 100 ? "hour" : "hours", 24, 0.6)}
+            <p class="late" style="--d:1.2s">${st.timeGames.length === 1
+              ? `All of it in ${esc(st.timeGames[0].name)}.`
+              : `Across ${plural(st.timeGames.length, "game")}.`}${days >= 1 ? ` That's ${showHours(Math.round(days * 10) / 10)} ${Math.round(days * 10) === 10 ? "day" : "days"} of gaming.` : ""}</p>
+            ${rows.length > 1 ? `<ol class="rank">${rows.map(([name, h], i) => `
+              <li class="late" style="--d:${1.5 + i * 0.12}s"><span><b>${esc(name)}</b><b>${showHours(h)} h</b></span>
+              <i style="width:${(h / most) * 100}%;--d:${1.7 + i * 0.12}s"></i></li>`).join("")}</ol>` : ""}
+          </div></div>`,
+        frame(el, ms) {
+          const t = Math.min(1, Math.max(0, (ms - 450) / 1700));
+          const n = st.hours * (1 - (1 - t) ** 4);
+          el.querySelector("[data-count]").textContent = t === 1 ? total : n.toLocaleString(undefined, { minimumFractionDigits: places, maximumFractionDigits: places });
+        },
+      });
+    }
+
     slides.push({
       name: "finale", bg: "#a3e635", ink: INK, time: 1200,
       say: `That was your ${st.year}. You can save this summary as an image, or play the recap again.`,
@@ -1196,6 +1250,7 @@
       label(name, x, y);
       poster(value, x, y + 70, 66, 448, "#fff");
     });
+    if (st.hours > 0) label(`${hoursText(st.hours)} played${st.timeGames.length > 1 ? ` across ${plural(st.timeGames.length, "game")}` : ` in ${[...st.timeGames[0].name].length > 30 ? `${[...st.timeGames[0].name].slice(0, 28).join("").trim()}...` : st.timeGames[0].name}`}`, 72, 1302);
     return canvas;
   }
 
